@@ -63,7 +63,15 @@ readonly class Hydrator implements HydratorInterface
         }
 
         $key = $item->key ?? $this->convertKey($property->getName());
-        if ($item->required && !array_key_exists($key, $jsonArr)) {
+        if (!array_key_exists($key, $jsonArr)) {
+            if (!$item->required) {
+                if ($property->hasDefaultValue()) {
+                    return $property->getDefaultValue();
+                }
+                if ($property->getType() === null || $property->getType()->allowsNull()) {
+                    return null;
+                }
+            }
             throw new InvalidArgumentException(sprintf('required item <%s> not found', $key));
         }
 
@@ -114,7 +122,11 @@ readonly class Hydrator implements HydratorInterface
     {
         $typeReflection = new ReflectionClass($type);
         if ($typeReflection->isEnum()) {
-            return call_user_func($type . '::tryFrom', $value);
+            $enum = call_user_func($type . '::tryFrom', $value);
+            if ($enum === null) {
+                throw new InvalidArgumentException(sprintf('unknown enum value <%s> for <%s>', $value, $type));
+            }
+            return $enum;
         }
 
         if ($typeReflection->getConstructor()?->getNumberOfParameters()) {

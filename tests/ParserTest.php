@@ -1,13 +1,16 @@
 <?php
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\StreamInterface;
+use Teamup\Webhook\Attributes\PayloadItem;
 use Teamup\Webhook\Exceptions\InvalidSignatureException;
 use Teamup\Webhook\Hydrator;
 use Teamup\Webhook\Parser;
 use Teamup\Webhook\Payload\Payload;
+use Teamup\Webhook\Trigger;
 
 #[CoversClass(Parser::class)]
 #[CoversClass(Hydrator::class)]
@@ -25,6 +28,85 @@ final class ParserTest extends TestCase
         $payload = $parser->parse($content);
         $this->assertEquals(Payload::class, $payload::class);
         $this->assertCount(2, $payload->dispatch);
+    }
+
+    #[DataProvider('missingFields')]
+    public function testMissingNonNullableField(string $field): void
+    {
+        $content = json_decode(file_get_contents(__DIR__.'/data/payload.json'), true);
+        unset($content['dispatch'][0]['event'][$field]);
+
+        $parser = new Parser(self::SECRET);
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($field);
+        $parser->parse(json_encode($content));
+    }
+
+    public static function missingFields(): array
+    {
+        return [
+            'scalar' => ['subcalendar_id'],
+            'object' => ['notes'],
+            'array' => ['subcalendar_ids'],
+        ];
+    }
+
+    public function testMissingOptionalFields(): void
+    {
+        $content = json_decode(file_get_contents(__DIR__.'/data/payload.json'), true);
+        unset(
+            $content['dispatch'][0]['event']['series_id'],
+            $content['dispatch'][0]['event']['ristart_dt'],
+            $content['dispatch'][0]['event']['custom'],
+        );
+
+        $payload = (new Parser(self::SECRET))->parse(json_encode($content));
+        $event = $payload->dispatch[0]->data;
+        $this->assertNull($event->seriesId);
+        $this->assertNull($event->ristartDt);
+        $this->assertNull($event->custom);
+    }
+
+    public function testMissingFieldsKeepDefaults(): void
+    {
+        $target = new class {
+            #[PayloadItem]
+            public int $count = 42;
+
+            #[PayloadItem(type: 'integer')]
+            public array $items = [1, 2];
+
+            #[PayloadItem]
+            public ?DateTimeImmutable $createdAt = null;
+        };
+
+        $result = (new Hydrator())->hydrate([], $target);
+        $this->assertSame(42, $result->count);
+        $this->assertSame([1, 2], $result->items);
+        $this->assertNull($result->createdAt);
+    }
+
+    public function testExplicitlyRequiredFieldDoesNotUseDefault(): void
+    {
+        $target = new class {
+            #[PayloadItem(required: true)]
+            public string $name = 'default';
+        };
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('name');
+        (new Hydrator())->hydrate([], $target);
+    }
+
+    public function testUnknownTrigger(): void
+    {
+        $content = json_decode(file_get_contents(__DIR__.'/data/payload.json'), true);
+        $content['dispatch'][0]['trigger'] = 'event.unknown';
+
+        $parser = new Parser(self::SECRET);
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/event\.unknown.*' . preg_quote(Trigger::class, '/') . '/');
+        $parser->parse(json_encode($content));
     }
 
     public function testSignatureIntegrity(): void
