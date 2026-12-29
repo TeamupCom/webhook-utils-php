@@ -37,6 +37,23 @@ final class ParserTest extends TestCase
 
         $this->expectException(InvalidSignatureException::class);
         $parser->verifyIntegrity($content, 'invalid-signature');
+    }
+
+    public function testRejectsSameLengthIncorrectSignature(): void
+    {
+        $content = file_get_contents(__DIR__.'/data/payload.json');
+        $parser = new Parser(self::SECRET);
+
+        $this->expectException(InvalidSignatureException::class);
+        $parser->verifyIntegrity($content, substr(self::SIGNATURE, 0, -1) . '0');
+    }
+
+    public function testRejectsLongerSignature(): void
+    {
+        $content = file_get_contents(__DIR__.'/data/payload.json');
+        $parser = new Parser(self::SECRET);
+
+        $this->expectException(InvalidSignatureException::class);
         $parser->verifyIntegrity($content, self::SIGNATURE . '0');
     }
 

@@ -60,7 +60,7 @@ readonly class Parser
             $this->secret,
         );
 
-        if ($hash !== $signature) {
+        if (!hash_equals($hash, $signature)) {
             throw new InvalidSignatureException('failed to verify payload integrity');
         }
     }
